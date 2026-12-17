@@ -77,8 +77,12 @@ function redirectUrl(string $base,string $location): string {
     if ($location === '' || str_starts_with($location,'#') || preg_match('~^[a-z][a-z0-9+.-]*:~i',$location)) throw new RuntimeException('Неподдерживаемый редирект.');
     return $origin.rtrim(dirname($p['path']??'/'),'/').'/'.$location;
 }
-function fetchPublic(string $url, ?array $allowed = null): array {
+function fetchPublic(string $url, ?array $allowed = null, ?callable $beforeRequest = null): array {
     for ($i=0;$i<=3;$i++) {
+        if ($beforeRequest !== null)
+        {
+            $beforeRequest($url);
+        }
         [$host,$port,$ip]=resolvePublic($url);
         if ($allowed!==null && !in_array($host,$allowed,true)) throw new RuntimeException('Домен вне разрешённого списка.');
         $body='';$location='';$tooLarge=false;
