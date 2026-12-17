@@ -168,9 +168,11 @@ function addMessage(message)
         thought.textContent=message.thinking;
     }
     if(message.meta)meta.textContent=message.meta;
-    return
-    {
-        content,meta,thinking,thought
+    return {
+        content,
+        meta,
+        thinking,
+        thought
     };
 }
 history.forEach(addMessage);
