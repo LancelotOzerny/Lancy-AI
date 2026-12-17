@@ -12,9 +12,10 @@ return [
     'num_ctx' => 4096,
     'num_predict' => 900,
     'max_sources' => 2,
-    'source_chars' => 1400,
+    'source_chars' => 2000,
     'history_chars' => 2200,
     'max_page_bytes' => 2000000,
     'web_timeout' => 12,
+    'company_hosts' => ['www.1c-bitrix.ru', '1c-bitrix.ru'],
     'official_hosts' => ['docs.1c-bitrix.ru', 'dev.1c-bitrix.ru'],
 ];

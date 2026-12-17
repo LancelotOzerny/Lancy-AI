@@ -72,18 +72,62 @@ async function checkConnection()
         $('retry').disabled=false
     }
 }
-function appendInline(target,text)
+function appendLink(target,url,label)
 {
-    const re=/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+    let parsed;
+    try
+    {
+        parsed=new URL(url);
+    }
+    catch
+    {
+        return false;
+    }
+    if(!['http:','https:'].includes(parsed.protocol))return false;
+
+    const link=document.createElement('a');
+    link.className='chat-message__link';
+    link.href=parsed.href;
+    link.target='_blank';
+    link.rel='noopener noreferrer';
+    link.textContent=label;
+    target.append(link);
+    return true;
+}
+function appendInline(target,text,format=true)
+{
+    const links=/\[[^\]\n]+\]\(https?:\/\/[^\s<>"')]+\)|https?:\/\/[^\s<>"'\x60\[\]{}]+/;
+    const markup=/\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*/;
+    const re=new RegExp(format?markup.source+'|'+links.source:links.source,'gi');
     let last=0;
     for(const match of text.matchAll(re))
     {
         target.append(document.createTextNode(text.slice(last,match.index)));
-        const el=document.createElement(match[0].startsWith('**')?'strong':'code');
-        if(el.tagName==='CODE')el.className='chat-code-inline';
-        el.textContent=match[0].slice(el.tagName==='CODE'?1:2,el.tagName==='CODE'?-1:-2);
-        target.append(el);
-        last=match.index+match[0].length;
+        const value=match[0];
+        const markdown=value.match(/^\[([^\]\n]+)\]\((https?:\/\/[^\s<>"')]+)\)$/i);
+        if(markdown)
+        {
+            if(!appendLink(target,markdown[2],markdown[1]))target.append(document.createTextNode(value));
+        }
+        else if(/^https?:\/\//i.test(value))
+        {
+            const url=value.replace(/[.,;:!?*)]+$/u,'');
+            if(appendLink(target,url,url))target.append(document.createTextNode(value.slice(url.length)));
+            else target.append(document.createTextNode(value));
+        }
+        else
+        {
+            const bold=value.startsWith('**');
+            const el=document.createElement(bold?'strong':'code');
+            if(bold)appendInline(el,value.slice(2,-2));
+            else
+            {
+                el.className='chat-code-inline';
+                el.textContent=value.slice(1,-1);
+            }
+            target.append(el);
+        }
+        last=match.index+value.length;
     }
     target.append(document.createTextNode(text.slice(last)));
 }
@@ -160,7 +204,7 @@ function addMessage(message)
     body.append(role,thinking,content,meta);
     el.append(body);
     messages.append(el);
-    if(message.role==='user')content.textContent=message.content;
+    if(message.role==='user')appendInline(content,message.content,false);
     else renderContent(content,message.content,true);
     if(message.thinking)
     {

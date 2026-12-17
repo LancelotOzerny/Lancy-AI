@@ -265,6 +265,18 @@ button:focus-visible,textarea:focus-visible,select:focus-visible
     white-space: pre-wrap;
 }
 
+.chat-message__link
+{
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.chat-message__link:hover
+{
+    color: var(--accent-hover);
+}
+
 .chat-message--user .chat-message__content
 {
     background: #edf1ff;
@@ -602,4 +614,3 @@ textarea::placeholder
         animation: none;
     }
 }
-

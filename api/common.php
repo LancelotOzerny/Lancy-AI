@@ -111,43 +111,152 @@ function dom(string $html): DOMDocument {
     $doc->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
     libxml_clear_errors();libxml_use_internal_errors($previous);return $doc;
 }
-function readUrl(string $url, ?array $allow = null): array {
-    $page=fetchPublic($url,$allow);
-    if (str_starts_with(strtolower($page['type']),'text/plain') || str_starts_with(strtolower($page['type']),'text/markdown')) return ['url'=>$page['url'],'title'=>$page['url'],'text'=>clip(clean($page['body']),18000)];
-    $doc=dom($page['body']);$xp=new DOMXPath($doc);
-    $title=trim($xp->evaluate('string(//title)'));
-    foreach($xp->query('//script|//style|//nav|//footer|//header|//aside|//form|//noscript|//svg|//button') as $node) $node->parentNode?->removeChild($node);
-    $main=$xp->query('//main|//article|//*[@role="main"]')->item(0)??$doc->getElementsByTagName('body')->item(0);
-    $out='';if($main!==null){
-        $blocks=$xp->query('.//h1|.//h2|.//h3|.//h4|.//p[not(ancestor::li)]|.//pre|.//li[not(ancestor::li)]|.//tr',$main);
-        foreach($blocks as $block){$line=trim($block->textContent);if($line==='')continue;$out.=($block->nodeName==='pre'?"\n```\n".$line."\n```\n":$line)."\n\n";}
-        if(mb_strlen($out)<140)$out=$main->textContent;
+function readUrl(string $url, ?array $allow = null): array
+{
+    $page = fetchPublic($url, $allow);
+    if (preg_match('~^text/(?:plain|markdown)~i', $page['type']))
+    {
+        return ['url' => $page['url'], 'title' => $page['url'], 'text' => clip(trim($page['body']), 80000)];
     }
-    $out=clean($out);
-    if(mb_strlen($out)<40)throw new RuntimeException('Не удалось извлечь текст страницы.');
-    return ['url'=>$page['url'],'title'=>$title?:$page['url'],'text'=>clip($out,18000)];
+
+    $doc = dom($page['body']);
+    $xp = new DOMXPath($doc);
+    $title = trim($xp->evaluate('string(//title)'));
+    $noise = '//script|//style|//nav|//footer|//header|//aside|//form|//noscript|//svg|//button';
+    foreach ($xp->query($noise) as $node)
+    {
+        $node->parentNode?->removeChild($node);
+    }
+
+    $main = $xp->query('//main|//article|//*[@role="main"]')->item(0)
+        ?? $doc->getElementsByTagName('body')->item(0);
+    $parts = [];
+    if ($main !== null)
+    {
+        $blocks = './/h1|.//h2|.//h3|.//h4|.//p[not(ancestor::li or ancestor::td or ancestor::pre)]'
+            . '|.//pre|.//li[not(ancestor::li)]|.//tr|.//dt|.//dd';
+        foreach ($xp->query($blocks, $main) as $block)
+        {
+            $line = trim($block->textContent);
+            if ($block->nodeName === 'tr')
+            {
+                $cells = [];
+                foreach ($xp->query('./th|./td', $block) as $cell)
+                {
+                    $cells[] = clean($cell->textContent);
+                }
+                $line = implode(' | ', $cells);
+            }
+            if ($block->nodeName === 'pre')
+            {
+                $line = "```\n" . $line . "\n```";
+            }
+            else
+            {
+                $line = clean($line);
+            }
+            if ($line !== '')
+            {
+                $parts[] = $line;
+            }
+        }
+        if (mb_strlen(implode(' ', $parts)) < 140)
+        {
+            $parts = [clean($main->textContent)];
+        }
+    }
+
+    $out = implode("\n\n", array_unique($parts));
+    if (mb_strlen($out) < 40)
+    {
+        throw new RuntimeException('Не удалось извлечь текст страницы.');
+    }
+    return ['url' => $page['url'], 'title' => $title ?: $page['url'], 'text' => clip($out, 80000)];
 }
 function official(string $url): bool {return in_array(strtolower(parse_url($url,PHP_URL_HOST)??''),cfg()['official_hosts'],true);}
-function isBitrix(string $q): bool {return (bool)preg_match('/битрикс|bitrix|\bD7\b|\b(?:DataManager|UI.Grid|UI.Filter|SidePanel|Iblock|SettingsTable)\b/iu',$q);}
-function curated(string $q): array {
-    $a=[];
-    $add=function($title,$url)use(&$a){$a[]=['title'=>$title,'url'=>$url,'snippet'=>'Официальная документация (резервная ссылка).'];};
-    if(preg_match('/orm|datamanager|table\b|таблиц|пол[ея]|валидатор/iu',$q))$add('Концепция ORM','https://docs.1c-bitrix.ru/pages/orm/orm-concepts.html');
-    if(preg_match('/orm|пол[ея]|валидатор|datamanager|table\b/iu',$q))$add('ScalarField','https://docs.1c-bitrix.ru/pages/api-reference/main/orm/fields/scalar-field/index.html');
-    if(preg_match('/grid|грид|админ/iu',$q))$add('Таблица main.ui.grid','https://docs.1c-bitrix.ru/pages/ui/main-ui-grid.html');
-    if(preg_match('/filter|фильтр/iu',$q))$add('Фильтр main.ui.filter','https://docs.1c-bitrix.ru/pages/ui/main-ui-filter.html');
-    $add('Документация D7','https://dev.1c-bitrix.ru/api_d7/');
-    return $a;
+function isBitrix(string $q): bool
+{
+    return (bool)preg_match('/битрикс|bitrix|\bD7\b|\b(?:DataManager|UI.Grid|UI.Filter|SidePanel|Iblock|SettingsTable)\b/iu', $q);
 }
-function searchQuery(string $q,bool $bitrix): string {
-    // Не пересылаем историю, код и весь диалог стороннему поисковику.
-    $first=trim(explode("\n",$q,2)[0]);
-    if($bitrix){
-        preg_match_all('/[\p{L}\p{N}_\\\\.]+/u',$first,$m);
-        $terms=array_slice(array_filter($m[0]??[],fn($x)=>mb_strlen($x)>2),0,18);
-        return 'Bitrix D7 '.clip(implode(' ',$terms),180);
+
+function isCompanyQuery(string $q): bool
+{
+    return isBitrix($q)
+        && preg_match('/компани|продукт|лицензи|тариф|редакци/iu', $q)
+        && !preg_match('/\b(?:ORM|D7|API|PHP)\b|документаци|компонент|класс|метод/iu', $q);
+}
+
+function curated(string $q): array
+{
+    $results = [];
+    $add = function(string $title, string $url) use (&$results): void
+    {
+        $results[] = ['title' => $title, 'url' => $url, 'snippet' => 'Официальная документация.'];
+    };
+    $base = 'https://docs.1c-bitrix.ru/pages/';
+    $manager = $base . 'api-reference/main/orm/data/data-manager/';
+
+    if (isCompanyQuery($q))
+    {
+        $add('Продукты 1С-Битрикс', 'https://www.1c-bitrix.ru/products/');
+        return $results;
     }
-    return clip($first,220);
+
+    if (preg_match('/\b(?:main\.ui\.grid|grid|грид)\b/iu', $q))
+    {
+        $add('Таблица main.ui.grid', $base . 'ui/main-ui-grid.html');
+    }
+    if (preg_match('/\b(?:main\.ui\.filter|filter)\b|фильтр/iu', $q) && !preg_match('/\bDataManager\b/i', $q))
+    {
+        $add('Фильтр main.ui.filter', $base . 'ui/main-ui-filter.html');
+    }
+    if (preg_match('/\bDataManager\b/iu', $q) && !preg_match('/\bSettingsTable\b|создай.*класс/isu', $q))
+    {
+        if (preg_match('/\bgetList\b/i', $q))
+        {
+            $add('DataManager::getList', $manager . 'get-list.html');
+        }
+        if (preg_match('/\bgetRow\b/i', $q))
+        {
+            $add('DataManager::getRow', $manager . 'get-row.html');
+        }
+        $reference = 'https://docs.1c-bitrix.ru/api/classes/Bitrix-Main-ORM-Data-DataManager.html';
+        if (preg_match('/DataManager::[a-zA-Z_]/i', $q))
+        {
+            $add('Справочник методов DataManager', $reference);
+            $add('DataManager', $manager . 'index.html');
+        }
+        else
+        {
+            $add('DataManager', $manager . 'index.html');
+            $add('Справочник методов DataManager', $reference);
+        }
+    }
+    if (preg_match('/\b(?:ORM|SettingsTable|DataManager)\b/iu', $q))
+    {
+        $add('Концепция ORM', $base . 'orm/orm-concepts.html');
+        $add('ScalarField', $base . 'api-reference/main/orm/fields/scalar-field/index.html');
+    }
+    return $results;
+}
+
+function searchQuery(string $q, bool $bitrix): string
+{
+    // Передаём поисковику краткие термины, а не историю диалога или исходный код.
+    if (!$bitrix || isCompanyQuery($q))
+    {
+        return clip(trim(explode("\n", $q, 2)[0]), 220);
+    }
+
+    preg_match_all('~\bBitrix(?:\\\\[a-zA-Z_][a-zA-Z0-9_]*)+(?:::[a-zA-Z_][a-zA-Z0-9_]*)?~i', $q, $classes);
+    preg_match_all('~\b(?:[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){2,}|[A-Z][a-z]+[A-Z][a-zA-Z0-9]*|ORM|D7)\b~', $q, $symbols);
+    $terms = array_unique(array_merge($classes[0], $symbols[0]));
+    if ($terms)
+    {
+        return 'Bitrix ' . clip(implode(' ', array_slice($terms, 0, 8)), 180);
+    }
+    $first = trim(explode("\n", $q, 2)[0]);
+    return 'Bitrix D7 ' . clip($first, 180);
 }
 function ddgSearch(string $q): array {
     $page=fetchPublic('https://html.duckduckgo.com/html/?q='.rawurlencode($q),['html.duckduckgo.com','duckduckgo.com']);
@@ -177,26 +286,128 @@ function searxSearch(string $q): array {
     foreach(array_slice($data['results']??[],0,8) as $r){if(is_string($r['url']??null)&&preg_match('~^https?://~i',$r['url']))$out[]=['title'=>(string)($r['title']??$r['url']),'url'=>$r['url'],'snippet'=>clip((string)($r['content']??''),300)];}
     return $out;
 }
-function searchWeb(string $q,bool $bitrix=false): array {
-    $q=searchQuery($q,$bitrix);$warnings=[];$results=[];
-    if($bitrix)$q.=' (site:docs.1c-bitrix.ru OR site:dev.1c-bitrix.ru)';
-    try{$results=cfg()['search_provider']==='searxng'?searxSearch($q):ddgSearch($q);}catch(Throwable $e){$warnings[]=$e->getMessage();}
-    if($bitrix){$results=array_values(array_filter($results,fn($r)=>official($r['url'])));$results=array_merge($results,curated($q));}
-    $unique=[];foreach($results as $r)$unique[$r['url']]??=$r;
-    return ['query'=>$q,'results'=>array_slice(array_values($unique),0,8),'warnings'=>$warnings];
+function searchWeb(string $q, bool $bitrix = false): array
+{
+    $query = searchQuery($q, $bitrix);
+    $company = $bitrix && isCompanyQuery($q);
+    $preferred = $bitrix ? curated($q) : [];
+    $warnings = [];
+    $results = [];
+
+    if ($bitrix)
+    {
+        $query .= $company ? ' site:1c-bitrix.ru' : ' site:docs.1c-bitrix.ru';
+    }
+
+    $direct = $company || preg_match('/\b(?:DataManager|main\.ui\.grid|main\.ui\.filter|SettingsTable)\b/iu', $q);
+    // Для известных классов и компонентов сначала используем точные адреса.
+    if (!$preferred || !$direct)
+    {
+        try
+        {
+            $results = cfg()['search_provider'] === 'searxng' ? searxSearch($query) : ddgSearch($query);
+        }
+        catch (Throwable $e)
+        {
+            $warnings[] = $e->getMessage();
+        }
+    }
+
+    if ($bitrix)
+    {
+        $hosts = $company ? cfg()['company_hosts'] : cfg()['official_hosts'];
+        $results = array_filter($results, fn($r) => in_array(parse_url($r['url'], PHP_URL_HOST), $hosts, true));
+    }
+
+    if ($bitrix && $results)
+    {
+        preg_match_all('/[a-z][a-z0-9_]{3,}/i', $query, $matches);
+        $terms = array_diff(array_unique(array_map('strtolower', $matches[0])), ['bitrix', 'site', 'docs']);
+        $score = function(array $result) use ($terms): int
+        {
+            $haystack = strtolower($result['title'] . ' ' . $result['url']);
+            $value = 0;
+            foreach ($terms as $term)
+            {
+                if (str_contains($haystack, $term))
+                {
+                    $value++;
+                }
+            }
+            $path = parse_url($result['url'], PHP_URL_PATH) ?? '';
+            return $value - (in_array(rtrim($path, '/'), ['', '/api_d7', '/pages'], true) ? 5 : 0);
+        };
+        usort($results, fn($a, $b) => $score($b) <=> $score($a));
+    }
+
+    $unique = [];
+    foreach (array_merge($results, $preferred) as $result)
+    {
+        $unique[$result['url']] ??= $result;
+    }
+    return ['query' => $query, 'results' => array_slice(array_values($unique), 0, 8), 'warnings' => $warnings];
 }
 function extractUrls(string $q): array {
     preg_match_all('~https?://[^\s<>"\']+|(?<![@/\w.])(?:[a-z0-9-]+\.)+(?:ru|com|org|net|io|dev|ai|рф)(?:/[^\s<>"\']*)?~iu',$q,$m);
     $urls=[];foreach($m[0]??[] as $url){$url=rtrim($url,'.,);!?');if(!preg_match('~^https?://~i',$url))$url='https://'.$url;$urls[]=$url;}
     return array_slice(array_values(array_unique($urls)),0,2);
 }
-function excerpt(string $text,string $query,int $limit): string {
-    // Выбор релевантных абзацев, а не только начала длинной страницы.
-    $parts=preg_split('/\n\s*\n/u',$text,-1,PREG_SPLIT_NO_EMPTY)?:[];
-    preg_match_all('/[\p{L}\p{N}_]{4,}/u',mb_strtolower($query),$terms);
-    $terms=array_unique($terms[0]??[]);$scored=[];
-    foreach($parts as $i=>$p){$low=mb_strtolower($p);$score=0;foreach($terms as $t)if(mb_stripos($low,$t)!==false)$score++;$scored[]=['i'=>$i,'score'=>$score,'text'=>$p];}
-    usort($scored,fn($a,$b)=>$b['score']<=>$a['score']?:$a['i']<=>$b['i']);
-    $chosen=[];$len=0;foreach($scored as $p){if($len>=$limit)break;$segment=clip($p['text'],max(0,$limit-$len));$chosen[$p['i']]=$segment;$len+=mb_strlen($segment)+2;}
-    ksort($chosen);return clip(implode("\n\n",$chosen),$limit);
+function excerpt(string $text, string $query, int $limit): string
+{
+    // Примеры кода оставляем цельными блоками, методы и параметры поднимаем выше общего текста.
+    $parts = [];
+    foreach (preg_split('~(\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$))~', $text, -1, PREG_SPLIT_DELIM_CAPTURE) as $part)
+    {
+        $blocks = str_starts_with($part, "```") ? [$part] : preg_split('/\n\s*\n/u', $part);
+        foreach ($blocks as $block)
+        {
+            if (trim($block) !== '')
+            {
+                $parts[] = trim($block);
+            }
+        }
+    }
+    preg_match_all('/[\p{L}\p{N}_]{3,}/u', mb_strtolower($query), $terms);
+    $terms = array_unique($terms[0]);
+    $terms = array_diff($terms, ['bitrix', 'битрикс', 'найди', 'информацию', 'документации', 'используй']);
+    $scored = [];
+    foreach ($parts as $i => $part)
+    {
+        $score = 0;
+        foreach ($terms as $term)
+        {
+            if (mb_stripos($part, $term) !== false)
+            {
+                $score += preg_match('/^[a-z0-9_]+$/i', $term) ? 4 : 1;
+            }
+        }
+        if (str_starts_with($part, "```") && preg_match('/создай|пример|код|синтаксис/iu', $query))
+        {
+            $score += 5;
+        }
+        $scored[] = ['i' => $i, 'score' => $score, 'text' => $part];
+    }
+    usort($scored, fn($a, $b) => $b['score'] <=> $a['score'] ?: $a['i'] <=> $b['i']);
+    $chosen = [];
+    $remaining = $limit;
+    foreach ($scored as $part)
+    {
+        if ($remaining <= 0)
+        {
+            break;
+        }
+        $segment = clip($part['text'], $remaining);
+        if (str_starts_with($segment, "```") && !str_ends_with($segment, "```"))
+        {
+            if ($remaining < 100)
+            {
+                continue;
+            }
+            $segment = clip($segment, $remaining - 4) . "\n```";
+        }
+        $chosen[$part['i']] = $segment;
+        $remaining -= mb_strlen($segment) + 2;
+    }
+    ksort($chosen);
+    return implode("\n\n", $chosen);
 }
