@@ -1,0 +1,5 @@
+# Apache 2.4: защита дополнительно к проверке внутри PHP.
+Require local
+<FilesMatch "^(config|common)\.php$|^README\.md$">
+    Require all denied
+</FilesMatch>
