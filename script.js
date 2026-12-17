@@ -22,7 +22,7 @@ function save()
 {
     try
     {
-        localStorage.setItem(KEY,JSON.stringify({model:modelSelect.value,messages:history}));
+        localStorage.setItem(workspaceHistoryKey(),JSON.stringify({model:modelSelect.value,messages:history}));
     }
     catch
     {
@@ -43,7 +43,7 @@ function setConnected(ok,text)
     $('connection').className='chat-connection '+(ok?'chat-connection--ok':'chat-connection--fail');
     $('connectionText').textContent=text;
     $('retry').hidden=ok;
-    $('send').disabled=!ok||!!controller
+    $('send').disabled=!ok||!!controller||workspaceBlocked()
 }
 async function checkConnection()
 {
@@ -227,7 +227,8 @@ function lock(active)
     modelSelect.disabled=active;
     $('send').hidden=active;
     $('stop').hidden=!active;
-    $('send').disabled=!connected||active
+    $('send').disabled=!connected||active||workspaceBlocked();
+    lockWorkspace(active);
 }
 function tick()
 {
@@ -244,7 +245,7 @@ function metrics(x)
 async function sendMessage()
 {
     const text=prompt.value.trim();
-    if(!text||controller||!connected)return;
+    if(!text||controller||!connected||workspaceBlocked())return;
     const user=
     {
         role:'user',content:text
@@ -269,10 +270,22 @@ async function sendMessage()
     clock=setInterval(tick,250);
     setStatus('Обработка запроса…',true);
     bottom(true);
-    let done=false, stats=null, persistResponse=false;
+    let done=false, stats=null, persistResponse=false, proposed=null;
     try
     {
-        const res=await fetch(API + '/chat.php',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:modelSelect.value,messages:history.map(({role,content})=>({role,content})),web:'auto'}),signal:controller.signal});
+        const endpoint=selectedWorkspace ? '/agent.php' : '/chat.php';
+        const payload={
+            model:modelSelect.value,
+            messages:history.map(({role,content})=>({role,content})),
+            web:'auto',
+            workspace:selectedWorkspace
+        };
+        const res=await fetch(API+endpoint,{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify(payload),
+            signal:controller.signal
+        });
         if(!res.ok)
         {
             let detail=await res.text();
@@ -293,6 +306,7 @@ async function sendMessage()
             if(!line.trim())return;
             const x=JSON.parse(line);
             if(x.error)throw Error(x.error);
+            if(x.proposal)proposed=x.proposal;
             if (typeof x.status === 'string') setStatus(x.status, true);
             const stick=chat.scrollHeight-chat.scrollTop-chat.clientHeight<140;
             if(x.message?.thinking)
@@ -373,6 +387,7 @@ async function sendMessage()
             save();
         }
         controller=null;
+        if(done&&persistResponse&&proposed)showWorkspaceProposal(proposed);
         lock(false);
         if(stick)bottom(true);
         prompt.focus();
@@ -390,7 +405,7 @@ $('stop').onclick=()=>controller?.abort();
 $('retry').onclick=checkConnection;
 $('clear').onclick=()=>
 {
-    if(controller)return;
+    if(controller||workspaceBlocked())return;
     if(history.length&&!confirm('Очистить текущий диалог?'))return;
     history=[];
     messages.querySelectorAll('.chat-message').forEach(e=>e.remove());
@@ -402,3 +417,4 @@ $('clear').onclick=()=>
 };
 modelSelect.addEventListener('change',save);
 checkConnection();
+initWorkspaces();

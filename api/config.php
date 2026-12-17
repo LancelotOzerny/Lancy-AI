@@ -8,6 +8,9 @@ return [
     // Для своего локального Apache vhost добавьте его имя в allowed_hosts.
     'search_provider' => 'duckduckgo', // duckduckgo | searxng
     'searxng_url' => 'http://127.0.0.1:8888/search',
+    // Рабочие проекты хранятся вне каталога сайта.
+    'workspace_directory' => dirname(__DIR__, 2) . '/lancy-ai-workspaces',
+    'agent_num_predict' => 1600,
     'knowledge_directory' => dirname(__DIR__) . '/knowledge/bitrix',
     'default_web' => 'auto', // auto | on | off
     'num_ctx' => 4096,

@@ -26,6 +26,22 @@
                     <button class="chat-button" id="clear">Новый чат</button>
                 </div>
             </header>
+            <section class="workspace-panel" aria-label="Рабочее пространство">
+                <div class="workspace-panel__actions">
+                    <label for="workspaceSelect">Проект</label>
+                    <select class="workspace-panel__select" id="workspaceSelect">
+                        <option value="">Обычный чат</option>
+                    </select>
+                    <button class="chat-button" id="workspaceCreate" type="button">Создать</button>
+                    <button class="chat-button" id="workspaceRefresh" type="button" hidden>Обновить файлы</button>
+                </div>
+                <p class="workspace-panel__status" id="workspaceStatus" role="status" hidden></p>
+                <details class="workspace-panel__files" id="workspaceFiles" hidden>
+                    <summary>Файлы проекта</summary>
+                    <div class="workspace-panel__tree" id="workspaceTree"></div>
+                    <pre class="workspace-panel__preview" id="workspacePreview" hidden></pre>
+                </details>
+            </section>
             <main class="chat-dialog" id="chat" aria-label="Диалог">
                 <div class="chat-dialog__messages" id="messages">
                     <div class="chat-empty" id="empty">
@@ -46,6 +62,17 @@
                         <span id="timeText">
                         </span>
                     </div>
+                    <section class="workspace-proposal" id="workspaceProposal" aria-label="Предлагаемые изменения" hidden>
+                        <div class="workspace-proposal__header">
+                            <strong>Подтвердить изменения</strong>
+                            <span id="workspaceProposalCount"></span>
+                        </div>
+                        <div class="workspace-proposal__files" id="workspaceProposalFiles"></div>
+                        <div class="workspace-proposal__actions">
+                            <button class="chat-button" id="workspaceReject" type="button">Отклонить</button>
+                            <button class="chat-button workspace-proposal__apply" id="workspaceApply" type="button">Записать файлы</button>
+                        </div>
+                    </section>
                     <form class="chat-composer" id="form">
                         <textarea id="prompt" rows="1" placeholder="Напиши сообщение…" aria-label="Сообщение" required>
                     </textarea>
@@ -70,8 +97,8 @@
         </div>
     </footer>
 </div>
+<script src="workspaces.js"></script>
 <script src="script.js">
 </script>
 </body>
 </html>
-
