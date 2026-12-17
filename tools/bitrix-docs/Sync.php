@@ -12,7 +12,7 @@ final class Sync
     {
     }
 
-    public function run(int $limit): int
+    public function run(int $limit, bool $refresh = false): int
     {
         $directory = $this->config['directory'];
         self::makeDirectory($directory);
@@ -31,6 +31,10 @@ final class Sync
         try
         {
             $this->loadState();
+            if ($refresh)
+            {
+                $this->state = array_fill_keys(array_keys($this->state), 0);
+            }
             $queue = [];
             $today = strtotime('today');
             foreach ($this->state as $url => $checked)
@@ -123,7 +127,14 @@ final class Sync
             catch (Throwable $e)
             {
                 $errors++;
-                $consecutiveErrors++;
+                if (preg_match('/HTTP (404|410)\b/', $e->getMessage()))
+                {
+                    $consecutiveErrors = 0;
+                }
+                else
+                {
+                    $consecutiveErrors++;
+                }
                 $this->log('Ошибка: ' . $url . ' — ' . $e->getMessage());
                 // При ограничении запросов или недоступности сайта не продолжаем обход.
                 $stop = preg_match('/HTTP (429|503)\b/', $e->getMessage()) || $consecutiveErrors >= 5;

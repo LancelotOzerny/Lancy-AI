@@ -22,6 +22,21 @@ function check(bool $condition, string $message): void
 $config = require dirname(__DIR__) . '/tools/bitrix-docs/config.php';
 $url = 'https://docs.1c-bitrix.ru/pages/orm/orm-concepts.html';
 $link = DocumentationUrl::absolute('../ui/main-ui-grid.html#rows', $url);
+check(
+    DocumentationUrl::absolute('pages/orm/entity-operations.html', $url)
+        === 'https://docs.1c-bitrix.ru/pages/orm/entity-operations.html',
+    'Ссылка из корня документации разрешена неверно.'
+);
+check(
+    DocumentationUrl::canonical('https://docs.1c-bitrix.ru/pages/orm/pages/orm/objects.html', $config) === null,
+    'Не отфильтрован старый ошибочный адрес.'
+);
+check(
+    DocumentationUrl::absolute('main-ui-grid.html', 'https://docs.1c-bitrix.ru/pages/ui/')
+        === 'https://docs.1c-bitrix.ru/pages/ui/main-ui-grid.html',
+    'Потерян каталог базового URL.'
+);
+
 check($link === 'https://docs.1c-bitrix.ru/pages/ui/main-ui-grid.html#rows', 'Не разрешена относительная ссылка.');
 check(
     DocumentationUrl::canonical($link, $config) === 'https://docs.1c-bitrix.ru/pages/ui/main-ui-grid.html',

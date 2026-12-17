@@ -14,10 +14,10 @@ require __DIR__ . '/Markdown.php';
 require __DIR__ . '/Sync.php';
 
 $config = require __DIR__ . '/config.php';
-$options = getopt('', ['limit:', 'help']);
+$options = getopt('', ['limit:', 'refresh', 'help']);
 if (isset($options['help']))
 {
-    echo "Использование: php tools/bitrix-docs/sync.php [--limit=150]\n";
+    echo "Использование: php tools/bitrix-docs/sync.php [--limit=150] [--refresh]\n";
     exit(0);
 }
 $limit = filter_var(
@@ -41,7 +41,7 @@ foreach (['curl', 'dom', 'mbstring'] as $extension)
 
 try
 {
-    exit((new Sync($config))->run($limit));
+    exit((new Sync($config))->run($limit, isset($options['refresh'])));
 }
 catch (Throwable $e)
 {

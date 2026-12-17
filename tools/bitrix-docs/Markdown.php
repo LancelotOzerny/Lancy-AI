@@ -9,12 +9,19 @@ final class Markdown
     {
         $document = dom($html);
         $this->xpath = new DOMXPath($document);
+        $base = $url;
+        $baseHref = $this->xpath->evaluate('string(//base[1]/@href)');
+        $absoluteBase = DocumentationUrl::absolute($baseHref, $url);
+        if ($absoluteBase !== null && parse_url($absoluteBase, PHP_URL_HOST) === parse_url($url, PHP_URL_HOST))
+        {
+            $base = $absoluteBase;
+        }
 
         // Навигация нужна для поиска страниц, но не должна попадать в Markdown.
         $links = [];
         foreach ($this->xpath->query('//a[@href]') as $link)
         {
-            $absolute = DocumentationUrl::absolute($link->getAttribute('href'), $url);
+            $absolute = DocumentationUrl::absolute($link->getAttribute('href'), $base);
             if ($absolute !== null)
             {
                 $links[$absolute] = true;
@@ -35,7 +42,7 @@ final class Markdown
         $main = $this->content($document);
         $heading = trim($this->xpath->evaluate('string(.//h1)', $main));
         $title = $heading ?: $title;
-        $body = trim($this->children($main, $url));
+        $body = trim($this->children($main, $base));
 
         // Не перезаписываем сохранённую статью пустой страницей или заглушкой.
         if (mb_strlen($body) < 80 || $title === ''

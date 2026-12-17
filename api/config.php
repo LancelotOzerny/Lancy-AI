@@ -8,6 +8,7 @@ return [
     // Для своего локального Apache vhost добавьте его имя в allowed_hosts.
     'search_provider' => 'duckduckgo', // duckduckgo | searxng
     'searxng_url' => 'http://127.0.0.1:8888/search',
+    'knowledge_directory' => dirname(__DIR__) . '/knowledge/bitrix',
     'default_web' => 'auto', // auto | on | off
     'num_ctx' => 4096,
     'num_predict' => 900,

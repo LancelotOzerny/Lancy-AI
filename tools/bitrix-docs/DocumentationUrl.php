@@ -26,7 +26,13 @@ final class DocumentationUrl
             return $origin . $basePath . $href;
         }
 
-        $path = str_starts_with($href, '/') ? $href : dirname($basePath) . '/' . $href;
+        // На сайте документации ссылки такого вида задаются от корня.
+        if (parse_url($base, PHP_URL_HOST) === 'docs.1c-bitrix.ru' && preg_match('~^(?:pages/|api/classes/)~', $href))
+        {
+            $href = '/' . $href;
+        }
+        $directory = str_ends_with($basePath, '/') ? $basePath : rtrim(dirname($basePath), '/') . '/';
+        $path = str_starts_with($href, '/') ? $href : $directory . $href;
         $parts = parse_url($path);
         if ($parts === false)
         {
@@ -46,6 +52,10 @@ final class DocumentationUrl
             }
         }
         $url = $origin . '/' . implode('/', $segments);
+        if ($segments && str_ends_with($parts['path'] ?? '', '/'))
+        {
+            $url .= '/';
+        }
         if (isset($parts['query']))
         {
             $url .= '?' . $parts['query'];
@@ -68,6 +78,11 @@ final class DocumentationUrl
         }
         $path = $parts['path'] ?? '';
         if (!preg_match('~^/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.html$~D', $path))
+        {
+            return null;
+        }
+        // Исключаем ошибочные адреса из очереди старой версии парсера.
+        if (preg_match('~^/(?:pages|api)/.+/(?:pages/|api/classes/)~', $path))
         {
             return null;
         }
