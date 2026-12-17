@@ -1,18 +1,22 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/php-lint.php';
+
 final class Workspace
 {
     private const MAX_FILE = 131072;
     private const MAX_OPERATIONS = 12;
     private string $root;
+    private PhpLint $lint;
 
-    public function __construct(string $root)
+    public function __construct(string $root, ?PhpLint $lint = null)
     {
         if (is_link($root) || (!is_dir($root) && !mkdir($root, 0700, true)))
         {
             throw new RuntimeException('Не удалось создать каталог рабочих пространств.');
         }
+        $this->lint = $lint ?? new PhpLint(PhpLint::defaultBinary());
         $this->root = realpath($root) ?: throw new RuntimeException('Каталог рабочих пространств недоступен.');
     }
 
@@ -196,7 +200,9 @@ final class Workspace
             }
             $prepared[] = $operation;
         }
-        return $this->validate($name, $prepared);
+        $validated = $this->validate($name, $prepared);
+        $this->lint->validate($validated);
+        return $validated;
     }
 
     private function validate(string $name, array $operations): array
@@ -286,6 +292,7 @@ final class Workspace
         try
         {
             $validated = $this->validate($name, $operations);
+            $this->lint->validate($validated);
             $applied = [];
             foreach ($validated as $item)
             {

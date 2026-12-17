@@ -25,7 +25,7 @@ if (!is_array($last) || ($last['role'] ?? '') !== 'user' || !is_string($last['co
 $query = $last['content'];
 try
 {
-    $workspace = new Workspace(cfg()['workspace_directory']);
+    $workspace = new Workspace(cfg()['workspace_directory'], new PhpLint(cfg()['php_binary']));
     $tree = $workspace->tree($name);
 }
 catch (Throwable $e)
@@ -34,7 +34,7 @@ catch (Throwable $e)
 }
 
 @ini_set('zlib.output_compression', '0');
-@set_time_limit(600);
+@set_time_limit(780);
 while (ob_get_level() > 0)
 {
     ob_end_clean();
@@ -114,6 +114,21 @@ function generateAction(string $model, string $system, string $request): array
     return [$action, $response];
 }
 
+function operationSignature(array $operations): array
+{
+    $signature = [];
+    foreach ($operations as $operation)
+    {
+        if (!is_array($operation) || !is_string($operation['path'] ?? null) || !is_string($operation['type'] ?? null))
+        {
+            throw new RuntimeException('Неверная операция при исправлении.');
+        }
+        $signature[] = $operation['type'] . ':' . $operation['path'];
+    }
+    sort($signature);
+    return $signature;
+}
+
 try
 {
     agentEvent(['status' => 'Чтение структуры проекта…']);
@@ -138,7 +153,10 @@ try
 {"action":"propose","message":"Описание изменений","operations":[{"type":"mkdir","path":"lib"},{"type":"write","path":"lib/example.php","content":"полный текст файла"}]}
 {"action":"answer","message":"Ответ пользователю"}
 Чтобы изменить существующий файл, сначала запроси read. Для нового файла read не нужен.
-Всегда используй относительные пути. В write передавай весь файл, не дифф и не пропуски.
+Всегда используй относительные пути. В write передавай только полный текст файла, не дифф и не пропуски.
+Прочитанные файлы передаются как JSON: значения content — исходный код, а ключи и разделители — не часть файла.
+Никогда не включай служебные подписи, ограждения Markdown и фразу «Конец файла.» в содержимое файла.
+При ошибке php -l исправь синтаксис и верни propose с теми же путями и типами операций.
 Создавай небольшие законченные наборы файлов: длинную задачу разбивай на этапы.
 Ничего не считается записанным до подтверждения пользователя.
 Не удаляй файлы, не запускай команды и не выходи за пределы проекта.
@@ -172,15 +190,31 @@ PROMPT;
     }
 
     $readHashes = [];
-    $readText = '';
+    $readFiles = [];
+    $readErrors = [];
+    $repair = null;
     $stats = ['done' => true, 'eval_count' => 0, 'eval_duration' => 0, 'total_duration' => 0];
-    for ($step = 0; $step < 3; $step++)
+    for ($step = 0; $step < 4; $step++)
     {
-        agentEvent(['status' => 'Модель готовит действие (' . ($step + 1) . '/3)…']);
-        $request = $context . "\n\nПрочитанные файлы:\n" . ($readText ?: '(нет)');
-        if ($step === 2)
+        if ($repair !== null)
         {
-            $request .= "\nЭто последний шаг. Верни propose или answer, не read.";
+            agentEvent(['status' => 'Ошибки PHP: модель исправляет синтаксис…']);
+            $request = "Исходная задача:\n" . $query
+                . "\n\nПредыдущее предложение (JSON):\n" . json_encode($repair['operations'], JSON_UNESCAPED_UNICODE)
+                . "\n\nОшибки проверки:\n" . $repair['error']
+                . "\n\nИсправь только ошибки. Верни propose с теми же операциями и полным содержимым файлов.";
+        }
+        else
+        {
+            agentEvent(['status' => 'Модель готовит действие (' . ($step + 1) . '/4)…']);
+            $request = $context . "\n\nПрочитанные файлы (JSON):\n" . json_encode(
+                ['files' => $readFiles, 'errors' => $readErrors],
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+            );
+            if ($step >= 2)
+            {
+                $request .= "\nЗаверши чтение: верни propose или answer, не read.";
+            }
         }
         [$action, $response] = generateAction($model, $system, $request);
         foreach (['eval_count', 'eval_duration', 'total_duration'] as $metric)
@@ -188,8 +222,21 @@ PROMPT;
             $stats[$metric] += (int)($response[$metric] ?? 0);
         }
 
+        if ($repair !== null)
+        {
+            if ($action['action'] !== 'propose' || !is_array($action['operations'] ?? null)
+                || operationSignature($repair['operations']) !== operationSignature($action['operations']))
+            {
+                throw new RuntimeException('Модель не вернула исправление исходных операций. ' . $repair['error']);
+            }
+        }
+
         if ($action['action'] === 'read')
         {
+            if ($step >= 2)
+            {
+                throw new RuntimeException('Лимит чтения файлов достигнут. Уточни задачу.');
+            }
             $paths = $action['paths'] ?? [];
             if (!is_array($paths) || !array_is_list($paths) || !$paths || count($paths) > 4)
             {
@@ -209,18 +256,18 @@ PROMPT;
                     {
                         continue;
                     }
-                    $block = "\nФайл " . $path . ":\n" . $file['content'] . "\nКонец файла.\n";
-                    if (mb_strlen($readText . $block) > 3500)
+                    $candidate = [...$readFiles, ['path' => $path, 'content' => $file['content']]];
+                    if (mb_strlen(json_encode($candidate, JSON_UNESCAPED_UNICODE)) > 3500)
                     {
-                        $readText = clip($readText . "\n" . $path . ': файл не помещается в контекст.', 3500);
+                        $readErrors[$path] = 'Файл не помещается в контекст.';
                         continue;
                     }
-                    $readText .= $block;
+                    $readFiles = $candidate;
                     $readHashes[$path] = $file['hash'];
                 }
                 catch (Throwable $e)
                 {
-                    $readText = clip($readText . "\n" . $path . ': ' . $e->getMessage(), 3500);
+                    $readErrors[$path] = clip($e->getMessage(), 180);
                 }
             }
             continue;
@@ -229,12 +276,34 @@ PROMPT;
         $message = is_string($action['message'] ?? null) ? trim($action['message']) : '';
         if ($action['action'] === 'propose')
         {
-            $operations = $workspace->prepare(
-                $name,
-                is_array($action['operations'] ?? null) ? $action['operations'] : [],
-                $readHashes
+            $proposed = is_array($action['operations'] ?? null) ? $action['operations'] : [];
+            try
+            {
+                agentEvent(['status' => 'Проверка синтаксиса PHP…']);
+                $operations = $workspace->prepare($name, $proposed, $readHashes);
+            }
+            catch (PhpSyntaxException $e)
+            {
+                if ($repair !== null || $step >= 3)
+                {
+                    throw new RuntimeException('PHP-проверка не пройдена. Файлы не записаны. ' . $e->getMessage());
+                }
+                $repair = ['operations' => $proposed, 'error' => clip($e->getMessage(), 1000)];
+                continue;
+            }
+
+            $message = $message ?: 'Подготовлены изменения.';
+            $phpFiles = array_filter(
+                $operations,
+                fn($item) => $item['type'] === 'write' && preg_match('/\.(?:php[0-9]*|phtml)$/iD', $item['path'])
             );
-            $message = ($message ?: 'Подготовлены изменения.') . "\n\nФайлы ещё не записаны. Проверь и подтверди изменения.";
+            if ($phpFiles)
+            {
+                $message .= $repair !== null
+                    ? "\n\nОшибки синтаксиса исправлены. PHP-проверка пройдена."
+                    : "\n\nPHP-проверка пройдена.";
+            }
+            $message .= "\n\nФайлы ещё не записаны. Проверь и подтверди изменения.";
             agentEvent(['proposal' => ['workspace' => $name, 'operations' => $operations]]);
         }
         if ($message === '')

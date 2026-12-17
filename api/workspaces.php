@@ -10,7 +10,7 @@ $data = input();
 
 try
 {
-    $workspace = new Workspace(cfg()['workspace_directory']);
+    $workspace = new Workspace(cfg()['workspace_directory'], new PhpLint(cfg()['php_binary']));
     $name = $data['workspace'] ?? '';
     if (!is_string($name))
     {
