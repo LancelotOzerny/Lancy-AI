@@ -16,12 +16,36 @@ final class PhpLint
         return in_array(PHP_SAPI, ['cli', 'cli-server'], true) ? PHP_BINARY : '/usr/bin/php';
     }
 
+    public static function supports(string $path): bool
+    {
+        return preg_match('/\.(?:php[0-9]*|phtml)$/iD', $path) === 1;
+    }
+
+    public function inspect(string $path, string $content): ?array
+    {
+        if (!self::supports($path))
+        {
+            return null;
+        }
+        try
+        {
+            $error = $this->check($content, $path);
+            return $error === null
+                ? ['status' => 'ok', 'message' => 'PHP-проверка пройдена.']
+                : ['status' => 'error', 'message' => $error];
+        }
+        catch (RuntimeException $e)
+        {
+            return ['status' => 'unavailable', 'message' => $e->getMessage()];
+        }
+    }
+
     public function validate(array $operations): void
     {
         $errors = [];
         foreach ($operations as $operation)
         {
-            if ($operation['type'] !== 'write' || !preg_match('/\.(?:php[0-9]*|phtml)$/iD', $operation['path']))
+            if ($operation['type'] !== 'write' || !self::supports($operation['path']))
             {
                 continue;
             }

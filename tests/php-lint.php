@@ -62,6 +62,22 @@ try
     syntaxError(fn() => $workspace->prepare('test', [$operation], [$path => $file['hash']]));
     check($workspace->read('test', $path)['hash'] === $file['hash'], 'Старый файл повреждён.');
 
+    // Диагностика уже существующего повреждённого файла не блокирует чтение.
+    file_put_contents($root . '/test/' . $path, $invalid);
+    $file = $workspace->read('test', $path);
+    $lint = new PhpLint(PhpLint::defaultBinary());
+    $report = $lint->inspect($path, $file['content']);
+    check($report['status'] === 'error', 'Ошибка в прочитанном файле не найдена.');
+    check($workspace->read('test', $path)['content'] === $invalid, 'Диагностика изменила исходный файл.');
+    check($lint->inspect($path, $valid)['status'] === 'ok', 'Корректный PHP не прошёл диагностику.');
+    check($lint->inspect('README.md', $invalid) === null, 'Проверяется не-PHP файл.');
+    $unavailable = new PhpLint($root . '/missing-php');
+    check($unavailable->inspect($path, $valid)['status'] === 'unavailable', 'Скрыта недоступность PHP CLI.');
+
+    $operation['content'] = $valid;
+    $workspace->apply('test', $workspace->prepare('test', [$operation], [$path => $file['hash']]));
+    check($workspace->read('test', $path)['content'] === $valid, 'Исправление не записано.');
+
     // Проверка синтаксиса не исполняет даже корректный PHP.
     $marker = $root . '/executed.txt';
     $content = '<?php file_put_contents(' . var_export($marker, true) . ', "executed");';

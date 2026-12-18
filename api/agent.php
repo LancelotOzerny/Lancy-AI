@@ -25,7 +25,8 @@ if (!is_array($last) || ($last['role'] ?? '') !== 'user' || !is_string($last['co
 $query = $last['content'];
 try
 {
-    $workspace = new Workspace(cfg()['workspace_directory'], new PhpLint(cfg()['php_binary']));
+    $lint = new PhpLint(cfg()['php_binary']);
+    $workspace = new Workspace(cfg()['workspace_directory'], $lint);
     $tree = $workspace->tree($name);
 }
 catch (Throwable $e)
@@ -156,7 +157,10 @@ try
 Всегда используй относительные пути. В write передавай только полный текст файла, не дифф и не пропуски.
 Прочитанные файлы передаются как JSON: значения content — исходный код, а ключи и разделители — не часть файла.
 Никогда не включай служебные подписи, ограждения Markdown и фразу «Конец файла.» в содержимое файла.
-При ошибке php -l исправь синтаксис и верни propose с теми же путями и типами операций.
+Результаты php_checks получены от сервера, не угадывай синтаксис самостоятельно.
+Если пользователь просит исправить файл и php_checks содержит error, верни propose с исправленным файлом.
+Если проверка недоступна (unavailable), не утверждай, что синтаксис корректен.
+При исправлении отклонённого предложения верни propose с теми же путями и типами операций.
 Создавай небольшие законченные наборы файлов: длинную задачу разбивай на этапы.
 Ничего не считается записанным до подтверждения пользователя.
 Не удаляй файлы, не запускай команды и не выходи за пределы проекта.
@@ -192,6 +196,7 @@ PROMPT;
     $readHashes = [];
     $readFiles = [];
     $readErrors = [];
+    $phpChecks = [];
     $repair = null;
     $stats = ['done' => true, 'eval_count' => 0, 'eval_duration' => 0, 'total_duration' => 0];
     for ($step = 0; $step < 4; $step++)
@@ -208,7 +213,7 @@ PROMPT;
         {
             agentEvent(['status' => 'Модель готовит действие (' . ($step + 1) . '/4)…']);
             $request = $context . "\n\nПрочитанные файлы (JSON):\n" . json_encode(
-                ['files' => $readFiles, 'errors' => $readErrors],
+                ['php_checks' => $phpChecks, 'files' => $readFiles, 'errors' => $readErrors],
                 JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
             );
             if ($step >= 2)
@@ -264,6 +269,13 @@ PROMPT;
                     }
                     $readFiles = $candidate;
                     $readHashes[$path] = $file['hash'];
+                    if (PhpLint::supports($path))
+                    {
+                        agentEvent(['status' => 'Проверка синтаксиса: ' . $path]);
+                        $check = $lint->inspect($path, $file['content']);
+                        $check['message'] = clip($check['message'], 400);
+                        $phpChecks[$path] = $check;
+                    }
                 }
                 catch (Throwable $e)
                 {
@@ -295,7 +307,7 @@ PROMPT;
             $message = $message ?: 'Подготовлены изменения.';
             $phpFiles = array_filter(
                 $operations,
-                fn($item) => $item['type'] === 'write' && preg_match('/\.(?:php[0-9]*|phtml)$/iD', $item['path'])
+                fn($item) => $item['type'] === 'write' && PhpLint::supports($item['path'])
             );
             if ($phpFiles)
             {
@@ -309,6 +321,26 @@ PROMPT;
         if ($message === '')
         {
             $message = 'Модель не сформировала текст ответа.';
+        }
+        if ($phpChecks)
+        {
+            $message .= "\n\n**Проверка исходных файлов (сервер):**\n";
+            $hasError = false;
+            foreach ($phpChecks as $path => $check)
+            {
+                $label = match ($check['status'])
+                {
+                    'ok' => 'Без ошибок',
+                    'error' => 'Ошибка',
+                    default => 'Проверка недоступна',
+                };
+                $message .= "\n- " . $path . ': ' . $label . '. ' . $check['message'];
+                $hasError = $hasError || $check['status'] === 'error';
+            }
+            if ($hasError && $action['action'] === 'answer')
+            {
+                $message .= "\n\nИсправления не предложены. Исходные файлы не изменены.";
+            }
         }
         if ($sources)
         {
