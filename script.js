@@ -44,6 +44,7 @@ function setConnected(ok,text)
     $('connectionText').textContent=text;
     $('retry').hidden=ok;
     $('send').disabled=!ok||!!controller||workspaceBlocked()
+    lockPlan(workspaceGeneration||workspaceWorking);
 }
 async function checkConnection()
 {
@@ -242,9 +243,9 @@ function metrics(x)
     const seconds=x.total_duration>0?(x.total_duration/1e9).toFixed(1):((performance.now()-started)/1000).toFixed(1);
     return [rate&&rate+' ток/с',tokens&&tokens+' токенов',seconds+' с',x.done_reason==='length'?'Достигнут лимит ответа':''].filter(Boolean).join(' · ')
 }
-async function sendMessage()
+async function sendMessage(options={})
 {
-    const text=prompt.value.trim();
+    const text=options.text??prompt.value.trim();
     if(!text||controller||!connected||workspaceBlocked())return;
     const user=
     {
@@ -270,15 +271,19 @@ async function sendMessage()
     clock=setInterval(tick,250);
     setStatus('Обработка запроса…',true);
     bottom(true);
-    let done=false, stats=null, persistResponse=false, proposed=null;
+    let done=false, stats=null, persistResponse=false, proposed=null, proposedPlan=null;
     try
     {
         const endpoint=selectedWorkspace ? '/agent.php' : '/chat.php';
         const payload={
             model:modelSelect.value,
-            messages:history.map(({role,content})=>({role,content})),
+            messages:options.mode==='step'||options.mode==='plan'
+                ?[{role:'user',content:options.requestText??text}]
+                :history.map(({role,content})=>({role,content})),
             web:'auto',
-            workspace:selectedWorkspace
+            workspace:selectedWorkspace,
+            mode:options.mode||'chat',
+            step:options.step
         };
         const res=await fetch(API+endpoint,{
             method:'POST',
@@ -307,6 +312,7 @@ async function sendMessage()
             const x=JSON.parse(line);
             if(x.error)throw Error(x.error);
             if(x.proposal)proposed=x.proposal;
+            if(x.plan)proposedPlan=x.plan;
             if (typeof x.status === 'string') setStatus(x.status, true);
             const stick=chat.scrollHeight-chat.scrollTop-chat.clientHeight<140;
             if(x.message?.thinking)
@@ -387,7 +393,8 @@ async function sendMessage()
             save();
         }
         controller=null;
-        if(done&&persistResponse&&proposed)showWorkspaceProposal(proposed);
+        if(done&&persistResponse&&options.mode==='plan'&&proposedPlan)acceptPlan(proposedPlan);
+        if(done&&persistResponse&&proposed)showWorkspaceProposal(proposed,options.index??null);
         lock(false);
         if(stick)bottom(true);
         prompt.focus();

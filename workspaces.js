@@ -27,6 +27,7 @@ function lockWorkspace(active)
     $('workspaceReject').disabled=busy;
     $('clear').disabled=busy||!!workspaceProposal;
     $('send').disabled=!connected||busy||!!workspaceProposal||!!controller;
+    lockPlan(busy);
 }
 
 function workspaceStatus(message)
@@ -82,6 +83,8 @@ function switchWorkspace(name)
     $('workspacePreview').hidden=true;
     $('workspaceTree').replaceChildren();
     workspaceStatus('');
+    restorePlan();
+    lockWorkspace(false);
     treeVersion++;
     if(name)refreshWorkspaceTree();
     bottom(true);
@@ -134,10 +137,11 @@ async function previewWorkspaceFile(name,path,version)
     }
 }
 
-function showWorkspaceProposal(proposal)
+function showWorkspaceProposal(proposal, step=null)
 {
     if(proposal.workspace!==selectedWorkspace||!Array.isArray(proposal.operations)||!proposal.operations.length)return;
     workspaceProposal=proposal;
+    workspaceProposalStep=step;
     $('workspaceProposalCount').textContent=proposal.operations.length+' операций';
     const list=$('workspaceProposalFiles');
     list.replaceChildren();
@@ -163,6 +167,7 @@ function showWorkspaceProposal(proposal)
 function clearWorkspaceProposal()
 {
     workspaceProposal=null;
+    workspaceProposalStep=null;
     $('workspaceProposal').hidden=true;
     $('workspaceProposalFiles').replaceChildren();
     lockWorkspace(workspaceGeneration);
@@ -186,6 +191,7 @@ async function applyWorkspaceProposal()
         addMessage(message);
         save();
         workspaceStatus(result.error||'Изменения записаны.');
+        completePlanStep(workspaceProposalStep,result,workspaceProposal.operations);
         clearWorkspaceProposal();
         $('workspacePreview').hidden=true;
         await refreshWorkspaceTree();
@@ -204,6 +210,7 @@ async function applyWorkspaceProposal()
 
 async function initWorkspaces()
 {
+    initPlans();
     const select=$('workspaceSelect');
     select.onchange=()=>switchWorkspace(select.value);
     $('workspaceRefresh').onclick=refreshWorkspaceTree;

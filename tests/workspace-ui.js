@@ -22,6 +22,8 @@ function element(tag='div')
 
 const elements={};
 const requests=[];
+const storage=new Map();
+let applyResult={applied:['lib/Test.php']};
 const context=vm.createContext({
     $:id=>elements[id]??=element(),
     document:{createElement:tag=>element(tag)},
@@ -31,7 +33,7 @@ const context=vm.createContext({
         requests.push(payload);
         return {
             ok:true,
-            json:async ()=>payload.action==='apply'?{applied:['lib/Test.php']}:{files:['lib/Test.php']}
+            json:async ()=>payload.action==='apply'?applyResult:{files:['lib/Test.php']}
         };
     },
     API:'./api',
@@ -39,6 +41,12 @@ const context=vm.createContext({
     connected:true,
     controller:null,
     history:[],
+    prompt:{value:''},
+    localStorage:{
+        setItem:(key,value)=>storage.set(key,value),
+        getItem:key=>storage.get(key)??null,
+        removeItem:key=>storage.delete(key)
+    },
     addMessage:()=>{},
     save:()=>{},
     bottom:()=>{}
@@ -46,6 +54,7 @@ const context=vm.createContext({
 
 const source=fs.readFileSync(require('node:path').join(__dirname,'../workspaces.js'),'utf8');
 vm.runInContext(source,context);
+vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../plans.js'),'utf8'),context);
 vm.runInContext("selectedWorkspace='test-project';",context);
 vm.runInContext(`
 showWorkspaceProposal({
@@ -76,6 +85,52 @@ showWorkspaceProposal({
     assert.equal(requests[0].workspace,'test-project');
     assert.equal(elements.workspaceProposal.hidden,true);
     console.log('Подтверждение изменений проверено.');
+
+    vm.runInContext(`
+        acceptPlan({workspace:'test-project',goal:'Создать модуль',steps:[
+            {title:'ORM',task:'Создать класс',files:['lib/Test.php']},
+            {title:'Установка',task:'Создать установщик',files:['install/index.php']}
+        ]});
+    `,context);
+    assert.equal(vm.runInContext('planStepRequest().step.files[0]',context),'lib/Test.php');
+    assert.equal(vm.runInContext('workspacePlan.next',context),0);
+
+    // Отклонение и частичная запись не завершают этап.
+    const show=`
+        showWorkspaceProposal({workspace:'test-project',operations:[
+            {type:'write',path:'lib/Test.php',content:'test',expected:null}
+        ]},0);
+    `;
+    vm.runInContext(show+'clearWorkspaceProposal();',context);
+    assert.equal(vm.runInContext('workspacePlan.next',context),0);
+    vm.runInContext(show,context);
+    applyResult={applied:[],error:'Ошибка записи'};
+    await vm.runInContext('applyWorkspaceProposal()',context);
+    assert.equal(vm.runInContext('workspacePlan.next',context),0);
+
+    // Обычное предложение не относится к плану.
+    vm.runInContext(show.replace('},0)','})'),context);
+    applyResult={applied:['lib/Test.php']};
+    await vm.runInContext('applyWorkspaceProposal()',context);
+    assert.equal(vm.runInContext('workspacePlan.next',context),0);
+    vm.runInContext(show,context);
+    await vm.runInContext('applyWorkspaceProposal()',context);
+    assert.equal(vm.runInContext('workspacePlan.next',context),1);
+    assert.equal(vm.runInContext('planStepRequest().step.files[0]',context),'install/index.php');
+    vm.runInContext("selectedWorkspace='other-project'; restorePlan();",context);
+    assert.equal(vm.runInContext('workspacePlan',context),null);
+    vm.runInContext("selectedWorkspace='test-project'; restorePlan();",context);
+    assert.equal(vm.runInContext('workspacePlan.next',context),1);
+    vm.runInContext(`
+        showWorkspaceProposal({workspace:'test-project',operations:[
+            {type:'write',path:'install/index.php',content:'test',expected:null}
+        ]},1);
+    `,context);
+    applyResult={applied:['install/index.php']};
+    await vm.runInContext('applyWorkspaceProposal()',context);
+    assert.equal(vm.runInContext('workspacePlan.next',context),2);
+    assert.equal(elements.workspacePlanNext.hidden,true);
+    console.log('Этапы, подтверждение и сохранение плана проверены.');
 })().catch(error=>
 {
     console.error(error);

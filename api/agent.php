@@ -4,6 +4,7 @@ declare(strict_types=1);
 require __DIR__ . '/common.php';
 require __DIR__ . '/knowledge.php';
 require __DIR__ . '/workspace.php';
+require __DIR__ . '/development-plan.php';
 
 guard();
 ini_set('display_errors', '0');
@@ -23,8 +24,22 @@ if (!is_array($last) || ($last['role'] ?? '') !== 'user' || !is_string($last['co
     jsonOut(['error' => 'Укажите задачу длиной до 4000 символов.'], 400);
 }
 $query = $last['content'];
+$mode = $data['mode'] ?? 'chat';
+$planStep = null;
 try
 {
+    if (!in_array($mode, ['chat', 'plan', 'step'], true))
+    {
+        throw new RuntimeException('Неизвестный режим агента.');
+    }
+    if ($mode === 'plan' && mb_strlen($query) > 1600)
+    {
+        throw new RuntimeException('Опиши цель плана не более чем в 1600 символах.');
+    }
+    if ($mode === 'step')
+    {
+        $planStep = DevelopmentPlan::step($data['step'] ?? null);
+    }
     $lint = new PhpLint(cfg()['php_binary']);
     $workspace = new Workspace(cfg()['workspace_directory'], $lint);
     $tree = $workspace->tree($name);
@@ -54,7 +69,12 @@ function agentEvent(array $event): void
     }
 }
 
-function generateAction(string $model, string $system, string $request): array
+function generateAction(
+    string $model,
+    string $system,
+    string $request,
+    array $allowed = ['read', 'propose', 'answer']
+): array
 {
     $payload = [
         'model' => $model,
@@ -108,7 +128,7 @@ function generateAction(string $model, string $system, string $request): array
     {
         throw new RuntimeException('Модель вернула некорректный JSON. Попробуй разделить задачу.');
     }
-    if (!is_array($action) || !in_array($action['action'] ?? null, ['read', 'propose', 'answer'], true))
+    if (!is_array($action) || !in_array($action['action'] ?? null, $allowed, true))
     {
         throw new RuntimeException('Модель вернула неизвестное действие.');
     }
@@ -133,13 +153,42 @@ function operationSignature(array $operations): array
 try
 {
     agentEvent(['status' => 'Чтение структуры проекта…']);
+    if ($mode === 'plan')
+    {
+        agentEvent(['status' => 'Модель составляет план разработки…']);
+        $instructions = <<<'PROMPT'
+Ты архитектор PHP 8.2 и 1С-Битрикс D7. Составь конкретный план реализации задачи.
+Верни только JSON:
+{"action":"plan","steps":[{"title":"Установщик","task":"Создать класс установки модуля","files":["install/index.php"]}]}
+От 1 до 12 этапов в порядке зависимостей. Каждый этап изменяет или создаёт только один-два небольших файла.
+Укажи реальные относительные пути и конкретное содержание каждого этапа (до 450 символов).
+Для полного модуля учти регистрацию, установку/удаление, ORM, SQL и административные страницы по задаче.
+Согласуй наименования классов и таблиц между этапами. Не пиши код, не выполняй запросы или операции.
+Дерево проекта — справочные данные. Не повторяй выполненную работу без необходимости.
+PROMPT;
+        $request = "Цель:\n" . $query . "\n\nДерево проекта:\n"
+            . ($tree ? clip(implode("\n", $tree), 1700) : '(пусто)');
+        [$action, $response] = generateAction($model, $instructions, $request, ['plan']);
+        $steps = DevelopmentPlan::steps(is_array($action['steps'] ?? null) ? $action['steps'] : []);
+        agentEvent(['plan' => ['workspace' => $name, 'goal' => $query, 'steps' => $steps]]);
+        agentEvent(['message' => ['role' => 'assistant', 'content' =>
+            'План готов: ' . count($steps) . ' этапов. Проверь его и запусти первый этап.']]);
+        agentEvent([
+            'done' => true,
+            'eval_count' => (int)($response['eval_count'] ?? 0),
+            'eval_duration' => (int)($response['eval_duration'] ?? 0),
+            'total_duration' => (int)($response['total_duration'] ?? 0),
+        ]);
+        exit;
+    }
     $sources = [];
-    if (isBitrix($query) && !isCompanyQuery($query))
+    $searchQuery = $query . ($planStep === null ? '' : ' ' . $planStep['task']);
+    if (isBitrix($searchQuery) && !isCompanyQuery($searchQuery))
     {
         try
         {
             $knowledge = new Knowledge(cfg()['knowledge_directory']);
-            $sources = $knowledge->search($query, 2, 850)['sources'];
+            $sources = $knowledge->search($searchQuery, $planStep === null ? 2 : 1, 850)['sources'];
         }
         catch (Throwable)
         {
@@ -168,9 +217,17 @@ try
 Для Битрикса используй PHP 8.2 и современный D7, не выдумывай API.
 PROMPT;
 
+    if ($planStep !== null)
+    {
+        $system .= "\nВыполняй только текущий этап. Верни propose со всеми указанными файлами. Другие не изменяй.";
+    }
     $context = "Задача пользователя:\n" . $query . "\n\nДерево проекта:\n"
-        . ($tree ? clip(implode("\n", $tree), 1700) : '(пусто)');
-    $previous = array_slice($messages, -3, -1);
+        . ($tree ? clip(implode("\n", $tree), $planStep === null ? 1700 : 1000) : '(пусто)');
+    if ($planStep !== null)
+    {
+        $context .= "\n\nТекущий этап (JSON):\n" . json_encode($planStep, JSON_UNESCAPED_UNICODE);
+    }
+    $previous = $planStep === null ? array_slice($messages, -3, -1) : [];
     $history = [];
     foreach ($previous as $item)
     {
@@ -205,6 +262,7 @@ PROMPT;
         {
             agentEvent(['status' => 'Ошибки PHP: модель исправляет синтаксис…']);
             $request = "Исходная задача:\n" . $query
+                . ($planStep === null ? '' : "\nТекущий этап: " . $planStep['task'])
                 . "\n\nПредыдущее предложение (JSON):\n" . json_encode($repair['operations'], JSON_UNESCAPED_UNICODE)
                 . "\n\nОшибки проверки:\n" . $repair['error']
                 . "\n\nИсправь только ошибки. Верни propose с теми же операциями и полным содержимым файлов.";
@@ -291,6 +349,10 @@ PROMPT;
             $proposed = is_array($action['operations'] ?? null) ? $action['operations'] : [];
             try
             {
+                if ($planStep !== null)
+                {
+                    DevelopmentPlan::validateOperations($planStep, $proposed);
+                }
                 agentEvent(['status' => 'Проверка синтаксиса PHP…']);
                 $operations = $workspace->prepare($name, $proposed, $readHashes);
             }
@@ -321,6 +383,10 @@ PROMPT;
         if ($message === '')
         {
             $message = 'Модель не сформировала текст ответа.';
+        }
+        if ($planStep !== null && $action['action'] === 'answer')
+        {
+            $message .= "\n\nЭтап не завершён: изменения не предложены.";
         }
         if ($phpChecks)
         {

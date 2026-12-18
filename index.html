@@ -34,12 +34,25 @@
                     </select>
                     <button class="chat-button" id="workspaceCreate" type="button">Создать</button>
                     <button class="chat-button" id="workspaceRefresh" type="button" hidden>Обновить файлы</button>
+                    <button class="chat-button" id="workspacePlanCreate" type="button" hidden
+                        title="Введи задачу в поле сообщения и составь план">Составить план</button>
                 </div>
                 <p class="workspace-panel__status" id="workspaceStatus" role="status" hidden></p>
                 <details class="workspace-panel__files" id="workspaceFiles" hidden>
                     <summary>Файлы проекта</summary>
                     <div class="workspace-panel__tree" id="workspaceTree"></div>
                     <pre class="workspace-panel__preview" id="workspacePreview" hidden></pre>
+                </details>
+                <details class="workspace-plan" id="workspacePlan" hidden>
+                    <summary id="workspacePlanSummary">План разработки</summary>
+                    <p class="workspace-plan__goal" id="workspacePlanGoal"></p>
+                    <ol class="workspace-plan__steps" id="workspacePlanSteps"></ol>
+                    <div class="workspace-plan__actions">
+                        <button class="chat-button" id="workspacePlanClear" type="button">Удалить план</button>
+                        <button class="chat-button workspace-proposal__apply" id="workspacePlanNext" type="button">
+                            Начать первый этап
+                        </button>
+                    </div>
                 </details>
             </section>
             <main class="chat-dialog" id="chat" aria-label="Диалог">
@@ -98,6 +111,7 @@
     </footer>
 </div>
 <script src="workspaces.js"></script>
+<script src="plans.js"></script>
 <script src="script.js">
 </script>
 </body>

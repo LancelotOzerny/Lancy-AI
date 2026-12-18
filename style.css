@@ -739,6 +739,62 @@ button.workspace-panel__item:hover
     border-color: var(--accent);
 }
 
+.workspace-plan
+{
+    margin-top: 6px;
+    font-size: 13px;
+}
+
+.workspace-plan summary
+{
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.workspace-plan__goal
+{
+    max-height: 55px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    color: var(--muted);
+    margin: 6px 0;
+}
+
+.workspace-plan__steps
+{
+    max-height: 125px;
+    overflow: auto;
+    padding-left: 24px;
+    margin: 6px 0;
+    overflow-wrap: anywhere;
+}
+
+.workspace-plan__step
+{
+    padding: 5px;
+    line-height: 1.4;
+}
+
+.workspace-plan__step--current
+{
+    background: var(--bg);
+    border-left: 2px solid var(--accent);
+}
+
+.workspace-plan__paths
+{
+    font: 11px/1.5 monospace;
+    color: var(--muted);
+}
+
+.workspace-plan__actions
+{
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
 @media (max-width: 600px)
 {
     .workspace-panel

@@ -63,7 +63,7 @@ final class Workspace
         }
     }
 
-    private function segments(string $path): array
+    public static function segments(string $path): array
     {
         if ($path === '' || strlen($path) > 240)
         {
@@ -88,7 +88,7 @@ final class Workspace
     private function path(string $name, string $relative, bool $parents = false): string
     {
         $path = $this->project($name);
-        $parts = $this->segments($relative);
+        $parts = self::segments($relative);
         foreach ($parts as $index => $part)
         {
             $path .= '/' . $part;
@@ -140,7 +140,7 @@ final class Workspace
             $relative = $prefix . $entry->getFilename();
             try
             {
-                $this->segments($relative);
+                self::segments($relative);
             }
             catch (RuntimeException)
             {
