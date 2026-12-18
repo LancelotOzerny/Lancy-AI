@@ -758,6 +758,7 @@ button.workspace-panel__item:hover
     overflow-wrap: anywhere;
     color: var(--muted);
     margin: 6px 0;
+    white-space: pre-wrap;
 }
 
 .workspace-plan__steps

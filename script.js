@@ -283,7 +283,9 @@ async function sendMessage(options={})
             web:'auto',
             workspace:selectedWorkspace,
             mode:options.mode||'chat',
-            step:options.step
+            step:options.step,
+            skill:options.skill||selectedSkill(),
+            blueprint:options.blueprint
         };
         const res=await fetch(API+endpoint,{
             method:'POST',

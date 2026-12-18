@@ -131,6 +131,21 @@ showWorkspaceProposal({
     assert.equal(vm.runInContext('workspacePlan.next',context),2);
     assert.equal(elements.workspacePlanNext.hidden,true);
     console.log('Этапы, подтверждение и сохранение плана проверены.');
+    vm.runInContext(`
+        acceptPlan({
+            workspace:'test-project',goal:'Создать lancy.settings',skill:'bitrix-module',
+            blueprint:{id:'lancy.settings',date:'2026-12-18 00:00:00',entities:[
+                {class:'GroupTable',fields:[{name:'NAME',type:'string',nullable:false}]}
+            ]},
+            steps:[{title:'Установщик',task:'Каркас',files:['lancy.settings/install/index.php']}]
+        });
+        restorePlan();
+    `,context);
+    assert.equal(vm.runInContext('planStepRequest().skill',context),'bitrix-module');
+    assert.equal(vm.runInContext('planStepRequest().blueprint.id',context),'lancy.settings');
+    assert.equal(elements.workspacePlanSchema.hidden,false);
+    assert.match(elements.workspacePlanSchema.textContent,/GroupTable.*NAME/);
+    console.log('Навык и схема модуля сохраняются вместе с планом.');
 })().catch(error=>
 {
     console.error(error);

@@ -34,6 +34,16 @@
                     </select>
                     <button class="chat-button" id="workspaceCreate" type="button">Создать</button>
                     <button class="chat-button" id="workspaceRefresh" type="button" hidden>Обновить файлы</button>
+                    <label class="workspace-panel__actions" id="workspaceSkillLabel" hidden>
+                        Навык
+                        <select class="workspace-panel__select" id="workspaceSkill">
+                            <option value="general">Общий</option>
+                            <option value="bitrix-module">Модуль Битрикса (MySQL)</option>
+                            <option value="bitrix-orm">ORM D7</option>
+                            <option value="bitrix-component">Компоненты Битрикса</option>
+                            <option value="bitrix-admin">Админка Битрикса</option>
+                        </select>
+                    </label>
                     <button class="chat-button" id="workspacePlanCreate" type="button" hidden
                         title="Введи задачу в поле сообщения и составь план">Составить план</button>
                 </div>
@@ -46,6 +56,7 @@
                 <details class="workspace-plan" id="workspacePlan" hidden>
                     <summary id="workspacePlanSummary">План разработки</summary>
                     <p class="workspace-plan__goal" id="workspacePlanGoal"></p>
+                    <div class="workspace-plan__goal" id="workspacePlanSchema" hidden></div>
                     <ol class="workspace-plan__steps" id="workspacePlanSteps"></ol>
                     <div class="workspace-plan__actions">
                         <button class="chat-button" id="workspacePlanClear" type="button">Удалить план</button>

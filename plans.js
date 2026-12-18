@@ -8,11 +8,19 @@ function planKey()
     return KEY+':plan:'+selectedWorkspace;
 }
 
+function selectedSkill()
+{
+    return selectedWorkspace?$('workspaceSkill').value||'general':'general';
+}
+
 function validPlan(plan)
 {
     return plan&&typeof plan.goal==='string'&&plan.goal.trim()&&plan.goal.length<=1600
         &&Array.isArray(plan.steps)&&plan.steps.length>0&&plan.steps.length<=12
         &&Number.isInteger(plan.next)&&plan.next>=0&&plan.next<=plan.steps.length
+        &&(plan.skill!=='bitrix-module'||(plan.blueprint&&Array.isArray(plan.blueprint.entities)
+            &&plan.blueprint.entities.every(entity=>entity&&typeof entity.class==='string'
+                &&Array.isArray(entity.fields))))
         &&plan.steps.every(step=>step&&typeof step.title==='string'&&typeof step.task==='string'
             &&Array.isArray(step.files)&&step.files.length>0&&step.files.length<=2
             &&step.files.every(path=>typeof path==='string'&&path.length>0));
@@ -34,12 +42,15 @@ function savePlan()
 function restorePlan()
 {
     workspacePlan=null;
+    $('workspaceSkill').value='general';
     if(selectedWorkspace)
     {
         try
         {
             const plan=JSON.parse(localStorage.getItem(planKey())||'null');
             if(validPlan(plan))workspacePlan=plan;
+            const skill=localStorage.getItem(planKey()+':skill');
+            $('workspaceSkill').value=skill||workspacePlan?.skill||'general';
         }
         catch
         {
@@ -53,6 +64,8 @@ function lockPlan(busy)
 {
     const disabled=busy||!!workspaceProposal||!!controller;
     $('workspacePlanCreate').hidden=!selectedWorkspace;
+    $('workspaceSkillLabel').hidden=!selectedWorkspace;
+    $('workspaceSkill').disabled=disabled;
     $('workspacePlanCreate').disabled=disabled||!connected;
     $('workspacePlanNext').disabled=disabled||!connected;
     $('workspacePlanClear').disabled=disabled;
@@ -65,8 +78,15 @@ function renderPlan()
     const list=$('workspacePlanSteps');
     list.replaceChildren();
     if(!plan)return;
-    $('workspacePlanSummary').textContent='План разработки · '+plan.next+'/'+plan.steps.length;
+    $('workspacePlanSummary').textContent=(plan.blueprint?'Каркас модуля':'План разработки')
+        +' · '+plan.next+'/'+plan.steps.length;
     $('workspacePlanGoal').textContent=plan.goal;
+    const schema=$('workspacePlanSchema');
+    schema.hidden=!plan.blueprint;
+    schema.textContent=plan.blueprint?plan.blueprint.entities.map(entity=>
+        entity.class+': ID, '+entity.fields.map(field=>
+            field.name+' ('+field.type+(field.nullable?', NULL':'')+')').join(', ')
+    ).join('\n'):'';
     $('workspacePlanNext').hidden=plan.next===plan.steps.length;
     $('workspacePlanNext').textContent=plan.next===0?'Начать первый этап':'Выполнить следующий этап';
     plan.steps.forEach((step,index)=>
@@ -89,7 +109,9 @@ function renderPlan()
 function acceptPlan(plan)
 {
     if(plan.workspace!==selectedWorkspace)return;
-    const candidate={goal:plan.goal,steps:plan.steps,next:0};
+    const candidate={
+        goal:plan.goal,steps:plan.steps,next:0,skill:plan.skill||'general',blueprint:plan.blueprint||null
+    };
     if(!validPlan(candidate))
     {
         workspaceStatus('Модель вернула некорректный план.');
@@ -109,6 +131,11 @@ function planStepRequest()
     const step=plan.steps[index];
     const structure=plan.steps.map(item=>item.files.join(', ')).join('; ').slice(0,600);
     const extra=prompt.value.trim();
+    if(plan.blueprint&&extra)
+    {
+        workspaceStatus('Каркас использует согласованную схему. Уточнения отправь обычным сообщением или пересоздай план.');
+        return null;
+    }
     if(extra.length>400)
     {
         workspaceStatus('Уточнение к этапу должно быть не длиннее 400 символов.');
@@ -118,6 +145,8 @@ function planStepRequest()
         mode:'step',
         step,
         index,
+        skill:plan.skill||'general',
+        blueprint:plan.blueprint,
         text:'Этап '+(index+1)+'/'+plan.steps.length+': '+step.title+'\n'+step.task
             +(extra?'\nУточнение: '+extra:''),
         requestText:'Цель проекта: '+plan.goal+'\nЭтап '+(index+1)+'/'+plan.steps.length
@@ -139,6 +168,18 @@ function completePlanStep(index, result, operations)
 
 function initPlans()
 {
+    $('workspaceSkill').onchange=()=>
+    {
+        if(!selectedWorkspace)return;
+        try
+        {
+            localStorage.setItem(planKey()+':skill',selectedSkill());
+        }
+        catch
+        {
+            workspaceStatus('Не удалось сохранить навык.');
+        }
+    };
     $('workspacePlanCreate').onclick=()=>
     {
         if(!selectedWorkspace||controller||workspaceBlocked()||!connected)return;

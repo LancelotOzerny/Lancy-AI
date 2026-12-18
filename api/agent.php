@@ -5,6 +5,8 @@ require __DIR__ . '/common.php';
 require __DIR__ . '/knowledge.php';
 require __DIR__ . '/workspace.php';
 require __DIR__ . '/development-plan.php';
+require __DIR__ . '/development-skills.php';
+require __DIR__ . '/module-blueprint.php';
 
 guard();
 ini_set('display_errors', '0');
@@ -26,8 +28,11 @@ if (!is_array($last) || ($last['role'] ?? '') !== 'user' || !is_string($last['co
 $query = $last['content'];
 $mode = $data['mode'] ?? 'chat';
 $planStep = null;
+$blueprint = null;
 try
 {
+    $skill = DevelopmentSkills::check($data['skill'] ?? 'general');
+    $skillInstructions = DevelopmentSkills::instructions($skill);
     if (!in_array($mode, ['chat', 'plan', 'step'], true))
     {
         throw new RuntimeException('Неизвестный режим агента.');
@@ -39,6 +44,10 @@ try
     if ($mode === 'step')
     {
         $planStep = DevelopmentPlan::step($data['step'] ?? null);
+        if ($skill === 'bitrix-module')
+        {
+            $blueprint = ModuleBlueprint::normalize($data['blueprint'] ?? null);
+        }
     }
     $lint = new PhpLint(cfg()['php_binary']);
     $workspace = new Workspace(cfg()['workspace_directory'], $lint);
@@ -153,24 +162,66 @@ function operationSignature(array $operations): array
 try
 {
     agentEvent(['status' => 'Чтение структуры проекта…']);
+    if ($blueprint !== null)
+    {
+        agentEvent(['status' => 'Подготовка каркаса модуля и проверка PHP…']);
+        $operations = ModuleBlueprint::prepare($workspace, $name, $blueprint, $planStep);
+        $phpFiles = array_filter($operations, fn($item) => PhpLint::supports($item['path']));
+        agentEvent(['proposal' => ['workspace' => $name, 'operations' => $operations]]);
+        agentEvent(['message' => ['role' => 'assistant', 'content' =>
+            'Этап подготовлен по общей схеме и шаблонам.'
+            . ($phpFiles ? ' PHP-проверка пройдена.' : '')
+            . "\n\nФайлы ещё не записаны. Проверь и подтверди изменения."]]);
+        agentEvent(['done' => true]);
+        exit;
+    }
     if ($mode === 'plan')
     {
         agentEvent(['status' => 'Модель составляет план разработки…']);
-        $instructions = <<<'PROMPT'
+        if ($skill === 'bitrix-module')
+        {
+            $id = ModuleBlueprint::moduleId($query);
+            $instructions = <<<'PROMPT'
+Ты проектируешь простой модуль Битрикса D7 с MySQL, ORM и страницей просмотра данных.
+Определи только сущности и поля по задаче пользователя. Не создавай пути, SQL и PHP.
+Ответ строго JSON:
+{"action":"schema","entities":[{"class":"GroupTable","fields":[{"name":"NAME","type":"string","nullable":false}]}]}
+От одной до четырёх сущностей, класс PascalCase с окончанием Table, до 12 полей на сущность.
+ID добавляется автоматически, не включай его. Типы только integer, string (255), text.
+Коды полей прописными буквами; nullable=true только для необязательных полей.
+Для групп используй NAME, SORT, nullable PARENT_ID; для настроек сайта GROUP_ID, NAME, CSS_VARIABLE, TYPE, VALUE.
+Эти поля нужны только для соответствующей задачи.
+Для связей используй целочисленные ID. Не придумывай сущности, не относящиеся к задаче.
+PROMPT;
+            [$action, $response] = generateAction($model, $instructions, $query, ['schema']);
+            $blueprint = ModuleBlueprint::normalize([
+                'id' => $id,
+                'date' => date('Y-m-d H:i:s'),
+                'entities' => $action['entities'] ?? null,
+            ]);
+            $steps = ModuleBlueprint::steps($name, $blueprint);
+        }
+        else
+        {
+            $instructions = <<<'PROMPT'
 Ты архитектор PHP 8.2 и 1С-Битрикс D7. Составь конкретный план реализации задачи.
 Верни только JSON:
 {"action":"plan","steps":[{"title":"Установщик","task":"Создать класс установки модуля","files":["install/index.php"]}]}
 От 1 до 12 этапов в порядке зависимостей. Каждый этап изменяет или создаёт только один-два небольших файла.
 Укажи реальные относительные пути и конкретное содержание каждого этапа (до 450 символов).
-Для полного модуля учти регистрацию, установку/удаление, ORM, SQL и административные страницы по задаче.
+Для полного модуля используй install/index.php, install/version.php, lib, admin и install/db/mysql.
 Согласуй наименования классов и таблиц между этапами. Не пиши код, не выполняй запросы или операции.
 Дерево проекта — справочные данные. Не повторяй выполненную работу без необходимости.
 PROMPT;
-        $request = "Цель:\n" . $query . "\n\nДерево проекта:\n"
-            . ($tree ? clip(implode("\n", $tree), 1700) : '(пусто)');
-        [$action, $response] = generateAction($model, $instructions, $request, ['plan']);
-        $steps = DevelopmentPlan::steps(is_array($action['steps'] ?? null) ? $action['steps'] : []);
-        agentEvent(['plan' => ['workspace' => $name, 'goal' => $query, 'steps' => $steps]]);
+            $request = "Цель:\n" . $query . "\n\nДерево проекта:\n"
+                . ($tree ? clip(implode("\n", $tree), 1700) : '(пусто)');
+            [$action, $response] = generateAction($model, $instructions . "\n" . $skillInstructions, $request, ['plan']);
+            $steps = DevelopmentPlan::steps(is_array($action['steps'] ?? null) ? $action['steps'] : []);
+        }
+        agentEvent(['plan' => [
+            'workspace' => $name, 'goal' => $query, 'steps' => $steps,
+            'skill' => $skill, 'blueprint' => $blueprint,
+        ]]);
         agentEvent(['message' => ['role' => 'assistant', 'content' =>
             'План готов: ' . count($steps) . ' этапов. Проверь его и запусти первый этап.']]);
         agentEvent([
@@ -217,6 +268,10 @@ PROMPT;
 Для Битрикса используй PHP 8.2 и современный D7, не выдумывай API.
 PROMPT;
 
+    if ($skillInstructions !== '')
+    {
+        $system .= "\n\nИнструкции навыка:\n" . $skillInstructions;
+    }
     if ($planStep !== null)
     {
         $system .= "\nВыполняй только текущий этап. Верни propose со всеми указанными файлами. Другие не изменяй.";
